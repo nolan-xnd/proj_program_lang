@@ -1,0 +1,6 @@
+/build/
+/out*/
+/demo-output/
+/PRIVATE_GUIDE_RU.md
+*.core
+__pycache__/
