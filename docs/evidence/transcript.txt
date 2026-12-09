@@ -1,0 +1,96 @@
+DFUZZ - coverage-guided differential fuzzing
+
+1. Build the C11 engine and instrumented targets
+$ make --no-print-directory all build/fixture
+make: Nothing to be done for 'all'.
+make: 'build/fixture' is up to date.
+[exit 0]
+
+2. Run mutation and integration tests
+$ make --no-print-directory test
+./build/unit
+unit: 110000 mutation steps, deterministic output, bounds, FNV-1a PASS
+python3 tests/integration.py
+test_crashes_and_sanitizers (__main__.Integration.test_crashes_and_sanitizers) ... ok
+test_deadlines_descendants_and_flood (__main__.Integration.test_deadlines_descendants_and_flood) ... ok
+test_empty_seed_directory_and_existing_output (__main__.Integration.test_empty_seed_directory_and_existing_output) ... ok
+test_exec_failure (__main__.Integration.test_exec_failure) ... ok
+test_fixed_campaign (__main__.Integration.test_fixed_campaign) ... ok
+test_help_and_validation (__main__.Integration.test_help_and_validation) ... ok
+test_input_limits (__main__.Integration.test_input_limits) ... ok
+test_minimize_and_replay (__main__.Integration.test_minimize_and_replay) ... ok
+test_minimize_nonfinding (__main__.Integration.test_minimize_nonfinding) ... ok
+test_output_limits (__main__.Integration.test_output_limits) ... ok
+test_padding_divergence (__main__.Integration.test_padding_divergence) ... ok
+test_rfc_vectors_and_binary (__main__.Integration.test_rfc_vectors_and_binary) ... ok
+test_seeded_fuzz_and_artifact_replay (__main__.Integration.test_seeded_fuzz_and_artifact_replay) ... ok
+test_sigint_cleanup (__main__.Integration.test_sigint_cleanup) ... ok
+test_status_and_stderr (__main__.Integration.test_status_and_stderr) ... ok
+test_strict_invalid_inputs (__main__.Integration.test_strict_invalid_inputs) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 13.832s
+
+OK
+[exit 0]
+
+3. Mutate ordinary seeds and discover a semantic divergence
+$ ./build/dfuzz fuzz --left ./build/base64_ref --right ./build/base64_buggy --seeds corpus --out out-presentation/buggy --runs 200 --seed 42 --timeout 500
+dfuzz: seed=42 runs=200 initial_corpus=5 timeout=500ms
+finding 1: iteration=13 flags=56 size=4
+finding 2: iteration=185 flags=56 size=4
+done: runs=200 corpus=16 coverage_slots=37 findings=2 elapsed_ms=3022 pairs/sec=66.2
+[exit 0]
+First discovered input: b'TB=='
+{
+  "iteration": 13, "seed": 42, "size": 4,
+  "flags": 56, "signature": "6e38dbd6b608c709",
+  "timeout_ms": 500, "ignore_stderr": false,
+  "left": {"wait_status": 256, "timeout": false, "output_limit": false},
+  "right": {"wait_status": 0, "timeout": false, "output_limit": false}
+}
+
+4. Reproduce the discovered mismatch (exit 1 means a finding)
+$ ./build/dfuzz replay --left ./build/base64_ref --right ./build/base64_buggy --input out-presentation/buggy/findings/case-000000/input.bin
+finding_flags=56 (timeout=1 crash=2 output_limit=4 status=8 stdout=16 stderr=32)
+left: exit=1 signal=0 timeout=0 limited=0 stdout=0 stderr=8 stdout_hash=cbf29ce484222325
+right: exit=0 signal=0 timeout=0 limited=0 stdout=1 stderr=0 stdout_hash=af64014c86022b6b
+[exit 1]
+Prepending one valid block to the found input demonstrates deletion minimization.
+
+5. Remove irrelevant bytes while preserving the finding class
+$ ./build/dfuzz minimize --left ./build/base64_ref --right ./build/base64_buggy --input out-presentation/expanded.bin --out out-presentation/min.bin
+finding_flags=56 (timeout=1 crash=2 output_limit=4 status=8 stdout=16 stderr=32)
+left: exit=1 signal=0 timeout=0 limited=0 stdout=0 stderr=8 stdout_hash=cbf29ce484222325
+right: exit=0 signal=0 timeout=0 limited=0 stdout=4 stderr=0 stdout_hash=4d25ba7f9dce8781
+minimized: 8 -> 4 bytes, attempts=10
+[exit 0]
+
+6. Verify that the minimized reproducer still fails
+$ ./build/dfuzz replay --left ./build/base64_ref --right ./build/base64_buggy --input out-presentation/min.bin
+finding_flags=56 (timeout=1 crash=2 output_limit=4 status=8 stdout=16 stderr=32)
+left: exit=1 signal=0 timeout=0 limited=0 stdout=0 stderr=8 stdout_hash=cbf29ce484222325
+right: exit=0 signal=0 timeout=0 limited=0 stdout=1 stderr=0 stdout_hash=af64014c86022b6b
+[exit 1]
+
+7. Repeat against the fixed implementation
+$ ./build/dfuzz fuzz --left ./build/base64_ref --right ./build/base64_fixed --seeds corpus --out out-presentation/fixed --runs 200 --seed 42 --timeout 500
+dfuzz: seed=42 runs=200 initial_corpus=5 timeout=500ms
+done: runs=200 corpus=16 coverage_slots=39 findings=0 elapsed_ms=2963 pairs/sec=67.5
+[exit 0]
+
+8. Detect an intentional abort in a separate test fixture
+$ ./build/dfuzz replay --left ./build/fixture --right /bin/true --input out-presentation/fault.bin
+finding_flags=10 (timeout=1 crash=2 output_limit=4 status=8 stdout=16 stderr=32)
+left: exit=-1 signal=6 timeout=0 limited=0 stdout=0 stderr=0 stdout_hash=cbf29ce484222325
+right: exit=0 signal=0 timeout=0 limited=0 stdout=0 stderr=0 stdout_hash=cbf29ce484222325
+[exit 1]
+
+9. Terminate a hanging target at its deadline
+$ ./build/dfuzz replay --left ./build/fixture --right /bin/true --input out-presentation/fault.bin --timeout 50
+finding_flags=9 (timeout=1 crash=2 output_limit=4 status=8 stdout=16 stderr=32)
+left: exit=-1 signal=9 timeout=1 limited=0 stdout=0 stderr=0 stdout_hash=cbf29ce484222325
+right: exit=0 signal=0 timeout=0 limited=0 stdout=0 stderr=0 stdout_hash=cbf29ce484222325
+[exit 1]
+
+DEMO PASS: findings reproduced, minimization verified, fixed campaign clean.
