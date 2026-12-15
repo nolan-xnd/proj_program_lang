@@ -158,6 +158,21 @@ class Integration(unittest.TestCase):
         self.call("fuzz", "--left", REF, "--right", BUG, "--seeds", "corpus",
                   "--out", self.dir, expected=2)
 
+    def test_reject_fifo_without_waiting_for_a_writer(self):
+        os.mkfifo(self.input)
+        result = self.call("replay", "--left", REF, "--right", FIXED,
+                           "--input", self.input, expected=2)
+        self.assertIn(b"regular input file", result.stderr)
+
+    def test_minimize_preserves_symlink_destination(self):
+        self.input.write_bytes(b"AAAAAB==")
+        out = self.dir / "link"
+        out.symlink_to(self.input)
+        self.call("minimize", "--left", REF, "--right", BUG, "--input", self.input,
+                  "--out", out, expected=2)
+        self.assertTrue(out.is_symlink())
+        self.assertEqual(self.input.read_bytes(), b"AAAAAB==")
+
     def test_exec_failure(self):
         bad = self.dir / "bad"
         bad.write_text("#!/nonexistent/interpreter\n")

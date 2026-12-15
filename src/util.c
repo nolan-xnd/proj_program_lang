@@ -1,6 +1,8 @@
 #include <signal.h>
 #include "dfuzz.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +33,17 @@ uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 Input read_input(const char *path) {
-    FILE *f = fopen(path, "rb");
+    /* Opening a FIFO for reading must not block before we can check its type. */
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) die(path);
+    struct stat st;
+    if (fstat(fd, &st)) die(path);
+    if (!S_ISREG(st.st_mode)) {
+        close(fd);
+        fprintf(stderr, "expected a regular input file: %s\n", path);
+        exit(2);
+    }
+    FILE *f = fdopen(fd, "rb");
     if (!f) die(path);
     Input input = { xmalloc(DF_MAX_INPUT + 1), 0 };
     input.len = fread(input.data, 1, DF_MAX_INPUT + 1, f);
@@ -41,10 +53,28 @@ Input read_input(const char *path) {
     return input;
 }
 void write_file(const char *path, const void *data, size_t len) {
-    FILE *f = fopen(path, "wb");
-    if (!f) die(path);
-    if (fwrite(data, 1, len, f) != len) die("write file");
-    if (fclose(f)) die("close file");
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) die(path);
+    const uint8_t *bytes = data;
+    while (len) {
+        ssize_t n = write(fd, bytes, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            int error = n < 0 ? errno : EIO;
+            close(fd);
+            unlink(path);
+            errno = error;
+            die(path);
+        }
+        bytes += n;
+        len -= (size_t)n;
+    }
+    if (close(fd)) {
+        int error = errno;
+        unlink(path);
+        errno = error;
+        die(path);
+    }
 }
 void make_dir(const char *path) {
     if (mkdir(path, 0700) && errno != EEXIST) die(path);
