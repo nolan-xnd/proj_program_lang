@@ -5,7 +5,9 @@ SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-poi
 COV = -fsanitize-coverage=trace-pc-guard
 CORE = src/util.c src/mutate.c src/runner.c src/corpus.c
 
-.PHONY: all clean test check sanitize demo
+PYTHON ?= python3
+.DELETE_ON_ERROR:
+.PHONY: all clean test check sanitize demo evidence
 all: build/dfuzz build/base64_ref build/base64_buggy build/base64_fixed
 build:
 	mkdir -p build
@@ -27,11 +29,14 @@ build/dfuzz-san: src/main.c $(CORE) include/dfuzz.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) src/main.c $(CORE) -o $@
 test: all build/fixture build/unit
 	./build/unit
-	python3 tests/integration.py
+	$(PYTHON) tests/integration.py
 sanitize: build/dfuzz-san all build/fixture
-	DFUZZ=./build/dfuzz-san python3 tests/integration.py
-check: test sanitize
+	DFUZZ=./build/dfuzz-san $(PYTHON) tests/integration.py
+evidence:
+	$(PYTHON) tests/test_evidence.py
+	$(PYTHON) -O tests/test_evidence.py
+check: evidence test sanitize
 demo: all
-	python3 scripts/demo.py
+	$(PYTHON) scripts/demo.py
 clean:
 	rm -rf build
