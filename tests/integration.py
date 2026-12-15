@@ -76,7 +76,7 @@ class Integration(unittest.TestCase):
     def test_strict_invalid_inputs(self):
         for data in (b"A", b"AAA", b"====", b"=AAA", b"AA=A", b"AA==AAAA", b"AB==", b"AAB=", b"AA\x00A", b"TQ==\n", b"A==="):
             p = self.replay(data)
-            self.assertIn(b"exit=1", p.stdout)
+            self.assertEqual(p.stdout.count(b"exit=1 "), 2)
 
     def test_padding_contract_and_boundary_bytes(self):
         # Matching rejections alone would miss the same defect in both decoders.
@@ -111,7 +111,9 @@ class Integration(unittest.TestCase):
         self.assertGreater(stats["coverage_slots"], 0)
         self.assertGreater(stats["corpus"], 5)
         self.assertGreater(stats["findings"], 0)
-        for case in sorted((out / "findings").iterdir()):
+        cases = sorted((out / "findings").iterdir())
+        self.assertEqual(len(cases), stats["findings"])
+        for case in cases:
             meta = json.loads((case / "metadata.json").read_text())
             self.assertEqual(meta["flags"], 56)
             data = (case / "input.bin").read_bytes()
@@ -170,7 +172,11 @@ class Integration(unittest.TestCase):
             before = time.monotonic()
             p = self.replay(data, left=FIXTURE, right="/bin/true", expected=1, timeout=50)
             self.assertLess(time.monotonic() - before, 2)
-            self.assertIn(b"timeout=1", p.stdout)
+            # The first line always contains the legend "timeout=1".
+            flags = int(p.stdout.split(b"finding_flags=")[1].split()[0])
+            self.assertTrue(flags & 1)
+            self.assertFalse(flags & 2)
+            self.assertIn(b"timeout=1", p.stdout.splitlines()[1])
 
     def test_both_hanging_children_are_reaped(self):
         for _ in range(5):
