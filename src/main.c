@@ -149,6 +149,7 @@ static int fuzz(Options *o) {
         "{\"runs\":%" PRIu64 ",\"seed\":%" PRIu64 ",\"corpus\":%zu,\"coverage_slots\":%zu,"
         "\"findings\":%zu,\"suppressed\":%zu,\"elapsed_ms\":%" PRIu64 ",\"interrupted\":%s}\n",
         completed, o->seed, corpus.count, edges, findings, suppressed, elapsed, df_stop ? "true" : "false");
+    if (n < 0 || (size_t)n >= sizeof json) invalid("stats overflow");
     path_join(path, sizeof path, o->output, "stats.json"); write_file(path, json, (size_t)n);
     printf("done: runs=%" PRIu64 " corpus=%zu coverage_slots=%zu findings=%zu elapsed_ms=%" PRIu64 " pairs/sec=%.1f\n",
         completed, corpus.count, edges, findings, elapsed, elapsed ? completed * 1000.0 / (double)elapsed : 0.0);
@@ -194,7 +195,8 @@ static int single(Options *o) {
             /* Greedy deletion gives a locally minimal input if budget permits. */
             if (!df_stop) {
                 run_pair(&o->runner, input.data, input.len, trial);
-                if (!same_event(&o->runner, original, trial)) { fprintf(stderr, "unstable finding; refusing output\n"); result = 2; }
+                if (df_stop) result = 130;
+                else if (!same_event(&o->runner, original, trial)) { fprintf(stderr, "unstable finding; refusing output\n"); result = 2; }
                 else { write_file(o->output, input.data, input.len); printf("minimized: %zu -> %zu bytes, attempts=%" PRIu64 "\n", before, input.len, attempts); result = 0; }
             }
         }
