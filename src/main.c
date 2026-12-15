@@ -40,34 +40,51 @@ static Options options(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--version")) { puts("dfuzz 1.0"); exit(0); }
     if (argc < 2) invalid("missing command");
     o.command = argv[1];
-    if (strcmp(o.command, "fuzz") && strcmp(o.command, "replay") && strcmp(o.command, "minimize")) invalid("unknown command");
-    bool fuzz_mode = !strcmp(o.command, "fuzz");
-    bool minimize_mode = !strcmp(o.command, "minimize");
+    enum { FUZZ = 1, REPLAY = 2, MINIMIZE = 4, ALL = FUZZ | REPLAY | MINIMIZE };
+    enum { LEFT, RIGHT, TIMEOUT, IGNORE_STDERR, SEEDS, RUNS, SEED, INPUT, OUT, BUDGET, COUNT };
+    static const struct { const char *name; unsigned modes; } spec[COUNT] = {
+        [LEFT] = {"--left", ALL}, [RIGHT] = {"--right", ALL},
+        [TIMEOUT] = {"--timeout", ALL}, [IGNORE_STDERR] = {"--ignore-stderr", ALL},
+        [SEEDS] = {"--seeds", FUZZ}, [RUNS] = {"--runs", FUZZ}, [SEED] = {"--seed", FUZZ},
+        [INPUT] = {"--input", REPLAY | MINIMIZE}, [OUT] = {"--out", FUZZ | MINIMIZE},
+        [BUDGET] = {"--budget", MINIMIZE}
+    };
+    unsigned mode;
+    if (!strcmp(o.command, "fuzz")) mode = FUZZ;
+    else if (!strcmp(o.command, "replay")) mode = REPLAY;
+    else if (!strcmp(o.command, "minimize")) mode = MINIMIZE;
+    else invalid("unknown command");
+
+    bool seen[COUNT] = {false};
     for (int i = 2; i < argc; ++i) {
-        const char *key = argv[i];
-        for (int j = 2; j < i; j += !strcmp(argv[j], "--ignore-stderr") ? 1 : 2)
-            if (!strcmp(key, argv[j])) invalid("duplicate option");
-        if (!fuzz_mode && (!strcmp(key, "--runs") || !strcmp(key, "--seed") ||
-                           !strcmp(key, "--seeds"))) invalid("option requires fuzz");
-        if (!minimize_mode && !strcmp(key, "--budget")) invalid("--budget requires minimize");
-        if (fuzz_mode && !strcmp(key, "--input")) invalid("fuzz uses --seeds");
-        if (!fuzz_mode && !minimize_mode && !strcmp(key, "--out")) invalid("replay has no --out");
-        if (!strcmp(key, "--ignore-stderr")) { o.runner.ignore_stderr = true; continue; }
-        if (i + 1 == argc || !argv[i+1][0] || !strncmp(argv[i+1], "--", 2)) invalid("missing option value");
-        const char *v = argv[++i];
-        if (!strcmp(key, "--left")) o.runner.target[0] = v;
-        else if (!strcmp(key, "--right")) o.runner.target[1] = v;
-        else if (!strcmp(key, "--seeds")) o.seeds = v;
-        else if (!strcmp(key, "--out")) o.output = v;
-        else if (!strcmp(key, "--input")) o.input = v;
-        else if (!strcmp(key, "--runs")) o.runs = number(v);
-        else if (!strcmp(key, "--seed")) o.seed = number(v);
-        else if (!strcmp(key, "--budget")) o.budget = number(v);
-        else if (!strcmp(key, "--timeout")) {
+        int key = 0;
+        while (key < COUNT && strcmp(argv[i], spec[key].name)) ++key;
+        if (key == COUNT) invalid("unknown option");
+        if (!(spec[key].modes & mode)) invalid("option unavailable for this command");
+        if (seen[key]) invalid("duplicate option");
+        seen[key] = true;
+        if (key == IGNORE_STDERR) {
+            o.runner.ignore_stderr = true;
+            continue;
+        }
+        if (++i == argc || !argv[i][0] || !strncmp(argv[i], "--", 2)) invalid("missing option value");
+        const char *v = argv[i];
+        switch (key) {
+        case LEFT: o.runner.target[0] = v; break;
+        case RIGHT: o.runner.target[1] = v; break;
+        case SEEDS: o.seeds = v; break;
+        case OUT: o.output = v; break;
+        case INPUT: o.input = v; break;
+        case RUNS: o.runs = number(v); break;
+        case SEED: o.seed = number(v); break;
+        case BUDGET: o.budget = number(v); break;
+        case TIMEOUT: {
             uint64_t n = number(v);
             if (n > 60000) invalid("timeout must be <= 60000 ms");
             o.runner.timeout_ms = (unsigned)n;
-        } else invalid("unknown option");
+            break;
+        }
+        }
     }
     if (!o.runner.target[0] || !o.runner.target[1]) invalid("--left and --right are required");
     for (int i = 0; i < 2; ++i) {
