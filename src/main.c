@@ -20,8 +20,9 @@ static void usage(FILE *f) {
         "Usage: dfuzz fuzz --left PATH --right PATH --seeds DIR --out NEW_DIR [options]\n"
         "       dfuzz replay --left PATH --right PATH --input FILE [options]\n"
         "       dfuzz minimize --left PATH --right PATH --input FILE --out NEW_FILE [options]\n"
-        "Options: --runs N (1000), --seed N (1), --timeout MS (200),\n"
-        "         --budget N (1000 minimization attempts), --ignore-stderr\n"
+        "Common: --timeout MS (1..60000, default 200), --ignore-stderr\n"
+        "Fuzz only: --runs N (1000), --seed N (1)\n"
+        "Minimize only: --budget N (1000 attempts)\n"
         "Targets: absolute or relative executable paths; input on stdin; no target arguments.\n"
         "Replay exits: 0 equal, 1 finding, 2 error, 130 interrupted.\n");
 }
@@ -35,14 +36,24 @@ static uint64_t number(const char *value) {
 }
 static Options options(int argc, char **argv) {
     Options o = { .runner = { .timeout_ms = 200 }, .runs = 1000, .seed = 1, .budget = 1000 };
-    if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "--version"))) { usage(stdout); exit(0); }
+    if (argc == 2 && !strcmp(argv[1], "--help")) { usage(stdout); exit(0); }
+    if (argc == 2 && !strcmp(argv[1], "--version")) { puts("dfuzz 1.0"); exit(0); }
     if (argc < 2) invalid("missing command");
     o.command = argv[1];
     if (strcmp(o.command, "fuzz") && strcmp(o.command, "replay") && strcmp(o.command, "minimize")) invalid("unknown command");
+    bool fuzz_mode = !strcmp(o.command, "fuzz");
+    bool minimize_mode = !strcmp(o.command, "minimize");
     for (int i = 2; i < argc; ++i) {
         const char *key = argv[i];
+        for (int j = 2; j < i; j += !strcmp(argv[j], "--ignore-stderr") ? 1 : 2)
+            if (!strcmp(key, argv[j])) invalid("duplicate option");
+        if (!fuzz_mode && (!strcmp(key, "--runs") || !strcmp(key, "--seed") ||
+                           !strcmp(key, "--seeds"))) invalid("option requires fuzz");
+        if (!minimize_mode && !strcmp(key, "--budget")) invalid("--budget requires minimize");
+        if (fuzz_mode && !strcmp(key, "--input")) invalid("fuzz uses --seeds");
+        if (!fuzz_mode && !minimize_mode && !strcmp(key, "--out")) invalid("replay has no --out");
         if (!strcmp(key, "--ignore-stderr")) { o.runner.ignore_stderr = true; continue; }
-        if (i + 1 == argc) invalid("missing option value");
+        if (i + 1 == argc || !argv[i+1][0] || !strncmp(argv[i+1], "--", 2)) invalid("missing option value");
         const char *v = argv[++i];
         if (!strcmp(key, "--left")) o.runner.target[0] = v;
         else if (!strcmp(key, "--right")) o.runner.target[1] = v;

@@ -35,10 +35,10 @@ class Integration(unittest.TestCase):
         self.assertNotIn(b"runtime error:", p.stderr)
         return p
 
-    def replay(self, data, left=REF, right=FIXED, expected=0, extra=()):
+    def replay(self, data, left=REF, right=FIXED, expected=0, extra=(), timeout=500):
         self.input.write_bytes(data)
         return self.call("replay", "--left", left, "--right", right,
-                         "--input", self.input, "--timeout", "500", *extra, expected=expected)
+                         "--input", self.input, "--timeout", timeout, *extra, expected=expected)
 
     def fuzz(self, output, right=BUG, runs=200):
         return self.call("fuzz", "--left", REF, "--right", right, "--seeds", "corpus",
@@ -51,6 +51,15 @@ class Integration(unittest.TestCase):
             self.call("fuzz", "--runs", value, expected=2)
         self.call("replay", "--left", "/missing", "--right", REF, "--input", "x", expected=2)
         self.call("replay", "--wat", expected=2)
+
+    def test_cli_rejects_duplicate_and_inapplicable_options(self):
+        for extra in (("--runs", "5"), ("--budget", "1"), ("--seed", "42"),
+                      ("--out", "unused"), ("--timeout", "100"),
+                      ("--ignore-stderr", "--ignore-stderr"), ("--left", BUG)):
+            with self.subTest(extra=extra):
+                self.replay(b"TQ==", expected=2, extra=extra)
+        self.replay(b"TQ==", timeout=60001, expected=2)
+        self.assertEqual(self.call("--version").stdout, b"dfuzz 1.0\n")
 
     def test_rfc_vectors_and_binary(self):
         rng = random.Random(42)
@@ -130,13 +139,13 @@ class Integration(unittest.TestCase):
     def test_deadlines_descendants_and_flood(self):
         for data in (b"T", b"F", b"W"):
             before = time.monotonic()
-            p = self.replay(data, left=FIXTURE, right="/bin/true", expected=1, extra=("--timeout", "50"))
+            p = self.replay(data, left=FIXTURE, right="/bin/true", expected=1, timeout=50)
             self.assertLess(time.monotonic() - before, 2)
             self.assertIn(b"timeout=1", p.stdout)
 
     def test_both_hanging_children_are_reaped(self):
         for _ in range(5):
-            result = self.replay(b"T", FIXTURE, FIXTURE, expected=1, extra=("--timeout", "30"))
+            result = self.replay(b"T", FIXTURE, FIXTURE, expected=1, timeout=30)
             self.assertIn(b"finding_flags=1 ", result.stdout)
             self.assertEqual(result.stdout.count(b"signal=9 timeout=1"), 2)
 
