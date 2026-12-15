@@ -134,6 +134,12 @@ class Integration(unittest.TestCase):
             self.assertLess(time.monotonic() - before, 2)
             self.assertIn(b"timeout=1", p.stdout)
 
+    def test_both_hanging_children_are_reaped(self):
+        for _ in range(5):
+            result = self.replay(b"T", FIXTURE, FIXTURE, expected=1, extra=("--timeout", "30"))
+            self.assertIn(b"finding_flags=1 ", result.stdout)
+            self.assertEqual(result.stdout.count(b"signal=9 timeout=1"), 2)
+
     def test_output_limits(self):
         p = self.replay(b"O", left=FIXTURE, right="/bin/true", expected=1)
         self.assertIn(b"limited=1 stdout=65536", p.stdout)

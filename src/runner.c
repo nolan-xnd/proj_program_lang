@@ -105,6 +105,9 @@ void run_pair(Runner *runner, const uint8_t *data, size_t len, Result result[2])
         result[i].pid = spawn(runner, i, data, len, pipes[i]);
     }
     for (;;) {
+        /* Use one decision for both children and the loop exit. A deadline
+         * crossing mid-pass must never bypass the kill/wait cleanup. */
+        const bool stopping = df_stop || now_ms() - start >= runner->timeout_ms;
         bool complete = true;
         for (int i = 0; i < 2; ++i) {
             if (!reaped[i]) {
@@ -116,7 +119,7 @@ void run_pair(Runner *runner, const uint8_t *data, size_t len, Result result[2])
             bool open = false;
             for (int j = 0; j < 3; ++j) open |= pipes[i][j][0] >= 0;
             if (!reaped[i] || open) complete = false;
-            if (df_stop || now_ms() - start >= runner->timeout_ms) {
+            if (stopping) {
                 if (!reaped[i] || open) result[i].timeout = !df_stop;
                 (void)kill(-result[i].pid, SIGKILL);
                 for (int j = 0; j < 3; ++j) if (pipes[i][j][0] >= 0) { close(pipes[i][j][0]); pipes[i][j][0] = -1; }
@@ -126,7 +129,8 @@ void run_pair(Runner *runner, const uint8_t *data, size_t len, Result result[2])
                 }
             }
         }
-        if (complete || df_stop || now_ms() - start >= runner->timeout_ms) break;
+        if (complete || stopping) break;
+        if (df_stop) continue;
         struct pollfd fds[6]; size_t count = 0;
         for (int i = 0; i < 2; ++i) for (int j = 0; j < 3; ++j)
             if (pipes[i][j][0] >= 0) fds[count++] = (struct pollfd){pipes[i][j][0], POLLIN, 0};
