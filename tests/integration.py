@@ -78,6 +78,19 @@ class Integration(unittest.TestCase):
             p = self.replay(data)
             self.assertIn(b"exit=1", p.stdout)
 
+    def test_padding_contract_and_boundary_bytes(self):
+        # Matching rejections alone would miss the same defect in both decoders.
+        cases = [(b"TR==", None), (b"TWF=", None), (b"AA=A", None),
+                 (b"TQ==AAAA", None), (b"AA\xffA", None), (b"AAAA\n", None),
+                 (b"AA==", b"\0"), (b"//8=", b"\xff\xff"),
+                 (b"A" * 4096, bytes(3072)), (b"A" * 4100, None)]
+        for target in (REF, FIXED):
+            for data, decoded in cases:
+                with self.subTest(target=target, prefix=data[:8], size=len(data)):
+                    p = subprocess.run([target], input=data, capture_output=True, timeout=5)
+                    expected = (1, b"", b"invalid\n") if decoded is None else (0, decoded, b"")
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), expected)
+
     def test_padding_divergence(self):
         p = self.replay(b"TR==", right=BUG, expected=1)
         self.assertIn(b"finding_flags=56", p.stdout)
@@ -93,8 +106,16 @@ class Integration(unittest.TestCase):
         for case in sorted((out / "findings").iterdir()):
             meta = json.loads((case / "metadata.json").read_text())
             self.assertEqual(meta["flags"], 56)
-            self.assertEqual(len((case / "input.bin").read_bytes()), meta["size"])
-            self.replay((case / "input.bin").read_bytes(), right=BUG, expected=1)
+            data = (case / "input.bin").read_bytes()
+            self.assertEqual(len(data), meta["size"])
+            decoded = base64.b64decode(data, validate=True)
+            self.assertNotEqual(base64.b64encode(decoded), data)
+            self.assertEqual((case / "left.stdout").read_bytes(), b"")
+            self.assertEqual((case / "left.stderr").read_bytes(), b"invalid\n")
+            self.assertEqual((case / "right.stdout").read_bytes(), decoded)
+            self.assertEqual((case / "right.stderr").read_bytes(), b"")
+            self.replay(data)
+            self.replay(data, right=BUG, expected=1)
         other = self.dir / "again"
         self.fuzz(other)
         again = json.loads((other / "stats.json").read_text())
@@ -113,7 +134,7 @@ class Integration(unittest.TestCase):
         out = self.dir / "min.bin"
         self.call("minimize", "--left", REF, "--right", BUG, "--input", self.input,
                   "--out", out, "--timeout", 500, "--budget", 100)
-        self.assertLess(len(out.read_bytes()), 8)
+        self.assertEqual(len(out.read_bytes()), 4)
         self.replay(out.read_bytes(), right=BUG, expected=1)
         self.call("minimize", "--left", REF, "--right", BUG, "--input", self.input,
                   "--out", out, expected=2)
