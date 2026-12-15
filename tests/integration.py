@@ -91,6 +91,14 @@ class Integration(unittest.TestCase):
                     expected = (1, b"", b"invalid\n") if decoded is None else (0, decoded, b"")
                     self.assertEqual((p.returncode, p.stdout, p.stderr), expected)
 
+    def test_decoder_io_errors(self):
+        for target in (REF, BUG, FIXED):
+            with open("/dev/full", "wb") as full:
+                p = subprocess.run([target], input=b"TQ==", stdout=full, timeout=5)
+                self.assertEqual(p.returncode, 2)
+                p = subprocess.run([target], input=b"!", stderr=full, timeout=5)
+                self.assertEqual(p.returncode, 2)
+
     def test_padding_divergence(self):
         p = self.replay(b"TR==", right=BUG, expected=1)
         self.assertIn(b"finding_flags=56", p.stdout)

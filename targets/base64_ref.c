@@ -1,5 +1,4 @@
 #include "io.h"
-#include <string.h>
 
 static int value(uint8_t c) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
@@ -11,7 +10,9 @@ static int value(uint8_t c) {
 }
 int main(void) {
     uint8_t data[TARGET_LIMIT + 1], output[TARGET_LIMIT]; size_t len, used = 0;
-    if (load(data, &len) || len % 4) return reject();
+    int status = load(data, &len);
+    if (status == 2) return 2;
+    if (status || len % 4) return reject();
     for (size_t i = 0; i < len; i += 4) {
         int a = value(data[i]), b = value(data[i+1]);
         int c = value(data[i+2]), d = value(data[i+3]);
@@ -30,5 +31,5 @@ int main(void) {
             output[used++] = (uint8_t)((c << 6) | d);
         }
     }
-    return fwrite(output, 1, used, stdout) == used ? 0 : 2;
+    return emit(output, used);
 }
